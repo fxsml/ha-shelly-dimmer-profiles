@@ -23,7 +23,7 @@ hassfest and the HACS action have **never been run yet** (see roadmap).
 | `logic.py` | Pure logic, **no HA imports**: slot resolution (cyclic, start-only), curve math, step plans, turn-on decision incl. pause/resume. Unit-tested in `tests/test_logic.py`. Keep it HA-free. |
 | `controller.py` | One `ProfileController` per config entry: listens to the light, slot start times, HA start; runs ramps as background tasks; persists ramp memory via `Store`. |
 | `shelly_api.py` | Resolves host/port/gen/channel/credentials from the **Shelly integration's config entry** (via entity registry) and stores a brightness without turning on. |
-| `config_flow.py` | Config entry = one light (unique_id = entity_id). Time slots = **config subentries** (`time_slot`), with form sections `ramp` and `slot_change`. |
+| `config_flow.py` | Config entry = one light (unique_id = entity_id). Time slots = **config subentries** (`time_slot`): step 1 basics + section `slot_change`; step `ramp` follows only if "ramp" was chosen (HA forms cannot show fields conditionally). Switching to `set` keeps the ramp data. |
 | `switch.py`, `sensor.py`, `entity.py` | "Profile active" switch, "Active time slot" sensor (details as attributes). |
 | `strings.json`, `translations/en.json`, `translations/de.json` | Keep all three in sync (`en.json` = copy of `strings.json`). |
 
@@ -36,20 +36,26 @@ hassfest and the HACS action have **never been run yet** (see roadmap).
   start value, then follow the curve to the slot brightness. Decision in
   `logic.decide_turn_on`:
   - same slot occurrence, ramp `done`, repeat `once` → set slot brightness
-  - same occurrence, `interrupted`, within `resume_minutes` of `off_at` → continue from
+  - same occurrence, `done`, repeat `every`, within `resume_s` of `off_at` → set slot
+    brightness (no new ramp after a short pause)
+  - same occurrence, `interrupted`, within `resume_s` of `off_at` → continue from
     `last_pct` (remaining time derived from the curve) or `hold` at `last_pct`
   - otherwise → fresh ramp from `from_pct`
 - **Turned on with an explicit brightness** (reported brightness ≠ last stored value ± 2) →
   treated as manual: nothing is applied until off.
 - **Manual change while on** (state change with a foreign context and a brightness outside
   the band of our last commands ± 2) → ramp cancelled, `manual` until off.
-- **Off** → ramp `running/held` becomes `interrupted` (`last_pct`, `off_at`), then the value of
+- **Off** → ramp `running/held` becomes `interrupted` (`last_pct`, `off_at`), `done` records
+  `off_at` (the pause time also counts after a finished ramp), then the value of
   the next turn-on is stored on the device. While a pause window is open the last value is
   stored and a timer re-stores the start value when it expires.
 - **Slot start**: off → store; on → `none` | `hard` | `soft` (linear ramp to the new value),
   skipped while `manual`.
 - Own service calls carry a fresh `Context` whose id is remembered; that is how own state
   changes are told apart from foreign ones.
+- Ramp duration and pause time are configured in **seconds** (`ramp.duration_s`,
+  `ramp.resume_s`). Config entry 1.1 stored minutes (`duration_min`, `resume_minutes`);
+  `async_migrate_entry` converts the subentries (→ 1.2).
 - Editing slots reloads the entry (update listener) → a running ramp is cancelled.
 
 ## Device facts (verified on real hardware)

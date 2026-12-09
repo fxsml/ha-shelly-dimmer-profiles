@@ -1,7 +1,7 @@
 # Roadmap / open points
 
-State as of 2026-11-17 (v0.1.0, not yet installed on a real Home Assistant).
-42 tests pass against a fake Shelly light in HA 2026.10 (pytest-homeassistant-custom-component).
+State as of 2026-12-09 (v0.1.0, installed on the owner's Home Assistant since 2026-11-17).
+47 tests pass against a fake Shelly light in HA 2026.10.4 (pytest-homeassistant-custom-component).
 
 ## Must do before the first release
 

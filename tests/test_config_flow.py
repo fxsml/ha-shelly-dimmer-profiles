@@ -7,6 +7,7 @@ from homeassistant import config_entries
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType, InvalidData
 from homeassistant.helpers import entity_registry as er
+from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.shelly_dimmer_profiles.const import DOMAIN
 
@@ -95,15 +96,15 @@ SLOT_INPUT = {
     "start": "06:00",
     "brightness": 100,
     "on_turn_on": "ramp",
-    "ramp": {
-        "from_pct": 1,
-        "duration_min": 5,
-        "curve": "quadratic",
-        "repeat": "every",
-        "resume_minutes": 5,
-        "resume_mode": "continue",
-    },
     "slot_change": {"mode": "none", "soft_duration_s": 10},
+}
+RAMP_INPUT = {
+    "from_pct": 1,
+    "duration_s": 300,
+    "curve": "quadratic",
+    "repeat": "every",
+    "resume_s": 300,
+    "resume_mode": "continue",
 }
 
 
@@ -115,12 +116,17 @@ async def test_add_and_edit_time_slot(hass: HomeAssistant, fake_light, aioclient
         (entry.entry_id, "time_slot"), context={"source": config_entries.SOURCE_USER}
     )
     assert result["type"] is FlowResultType.FORM
+    assert "ramp" not in result["data_schema"].schema
 
     duplicate = dict(SLOT_INPUT, start="07:00:00")
     result = await hass.config_entries.subentries.async_configure(result["flow_id"], duplicate)
     assert result["errors"] == {"start": "duplicate_start"}
 
+    # "ramp" chosen: the ramp options follow as their own step
     result = await hass.config_entries.subentries.async_configure(result["flow_id"], SLOT_INPUT)
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "ramp"
+    result = await hass.config_entries.subentries.async_configure(result["flow_id"], RAMP_INPUT)
     assert result["type"] is FlowResultType.CREATE_ENTRY
     await hass.async_block_till_done()
 
@@ -128,17 +134,63 @@ async def test_add_and_edit_time_slot(hass: HomeAssistant, fake_light, aioclient
     morning = next(s for s in entry.subentries.values() if s.data["name"] == "Morning")
     assert morning.title == "06:00 Morning"
     assert morning.data["start"] == "06:00:00"
-    assert morning.data["ramp"]["from_pct"] == 1
+    assert morning.data["ramp"] == RAMP_INPUT
     # entry reloaded with the new slot
     assert len(entry.runtime_data.slots) == 2
+    ramp = next(s for s in entry.runtime_data.slots if s.name == "Morning").ramp
+    assert (ramp.duration_s, ramp.resume_s) == (300, 300)
 
+    # edit: switch to "set" -> no ramp step, earlier ramp settings are kept
     result = await entry.start_subentry_reconfigure_flow(hass, morning.subentry_id)
     assert result["type"] is FlowResultType.FORM
     result = await hass.config_entries.subentries.async_configure(
-        result["flow_id"], dict(SLOT_INPUT, brightness=90)
+        result["flow_id"], dict(SLOT_INPUT, brightness=90, on_turn_on="set")
     )
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "reconfigure_successful"
     await hass.async_block_till_done()
     entry = hass.config_entries.async_get_entry(entry.entry_id)
-    assert entry.subentries[morning.subentry_id].data["brightness"] == 90
+    data = entry.subentries[morning.subentry_id].data
+    assert data["brightness"] == 90
+    assert data["on_turn_on"] == "set"
+    assert data["ramp"] == RAMP_INPUT
+
+    # edit again: back to "ramp", the ramp step is prefilled with the kept values
+    result = await entry.start_subentry_reconfigure_flow(hass, morning.subentry_id)
+    result = await hass.config_entries.subentries.async_configure(result["flow_id"], SLOT_INPUT)
+    assert result["step_id"] == "ramp"
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], dict(RAMP_INPUT, duration_s=90)
+    )
+    assert result["reason"] == "reconfigure_successful"
+    await hass.async_block_till_done()
+    entry = hass.config_entries.async_get_entry(entry.entry_id)
+    assert entry.subentries[morning.subentry_id].data["ramp"]["duration_s"] == 90
+
+
+async def test_migrate_minutes_to_seconds(hass: HomeAssistant, fake_light, aioclient_mock) -> None:
+    aioclient_mock.get("http://10.0.0.5:80/light/0", json={"ison": False})
+    legacy = slot(
+        "Morning",
+        "06:00:00",
+        100,
+        "ramp",
+        {"from_pct": 1, "duration_min": 2.5, "resume_minutes": 5},
+    )
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={"light_entity_id": LIGHT},
+        unique_id=LIGHT,
+        version=1,
+        minor_version=1,
+        subentries_data=[legacy],
+    )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert entry.minor_version == 2
+    ramp = next(iter(entry.subentries.values())).data["ramp"]
+    assert ramp == {"from_pct": 1, "duration_s": 150, "resume_s": 300}
+    assert entry.runtime_data.slots[0].ramp.duration_s == 150
+    assert entry.runtime_data.slots[0].ramp.resume_s == 300

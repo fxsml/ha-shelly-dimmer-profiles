@@ -5,10 +5,10 @@ Time-based brightness for Shelly dimmers (Gen1 and Gen2+/Gen3) in Home Assistant
 - **Time slots** – any number per dimmer. A slot is active from its start time until the
   next slot starts (wrapping around midnight), so there are no gaps or overlaps.
 - **On turn-on** – set the slot's brightness, or start a **ramp** (start brightness,
-  duration, curve).
+  duration in seconds, curve).
 - **Short pauses** – turned on again within the pause time, the ramp continues from the
-  last brightness (or stays there) instead of starting over. Ramp on every turn-on or only
-  once per slot.
+  last brightness (or stays there) instead of starting over. After a finished ramp it
+  turns on at the slot brightness. Ramp on every turn-on or only once per slot.
 - **Slot start while on** – none (applies from the next turn-on), hard or soft transition.
 - **No flash at the wall switch** – while the light is off, the brightness of the next
   turn-on is stored on the dimmer directly, without switching it on. No `rest_command`
@@ -58,7 +58,7 @@ Requires Home Assistant 2025.7 or newer (config subentries).
 
 | Name | Start | Brightness | On turn-on | Slot start while on |
 |---|---|---|---|---|
-| Morning | 06:00 | 100 % | ramp 1 → 100 % in 5 min, quadratic, pause time 5 min | none |
+| Morning | 06:00 | 100 % | ramp 1 → 100 % in 300 s, quadratic, pause time 300 s | none |
 | Day | 07:00 | 100 % | set | none |
 | Night | 23:00 | 1 % | set | soft, 10 s |
 

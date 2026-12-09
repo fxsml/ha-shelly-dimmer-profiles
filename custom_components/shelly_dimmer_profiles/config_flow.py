@@ -39,7 +39,7 @@ from .const import (
     CONF_RAMP_DURATION,
     CONF_RAMP_FROM,
     CONF_RAMP_REPEAT,
-    CONF_RESUME_MINUTES,
+    CONF_RESUME,
     CONF_RESUME_MODE,
     CONF_SLOT_CHANGE,
     CONF_SOFT_DURATION,
@@ -47,7 +47,7 @@ from .const import (
     DEFAULT_RAMP_CURVE,
     DEFAULT_RAMP_DURATION,
     DEFAULT_RAMP_FROM,
-    DEFAULT_RESUME_MINUTES,
+    DEFAULT_RESUME,
     DEFAULT_SOFT_DURATION,
     DOMAIN,
     SUBENTRY_SLOT,
@@ -95,7 +95,7 @@ def _normalize_time(value: str) -> str:
 
 
 def _slot_schema(data: dict[str, Any]) -> vol.Schema:
-    ramp = data.get(CONF_RAMP) or {}
+    """First step: basics. The ramp options follow in their own step if chosen."""
     change = data.get(CONF_SLOT_CHANGE) or {}
     return vol.Schema(
         {
@@ -106,34 +106,6 @@ def _slot_schema(data: dict[str, Any]) -> vol.Schema:
             ),
             vol.Required(CONF_ON_TURN_ON, default=data.get(CONF_ON_TURN_ON, TURN_ON_SET)): _select(
                 [TURN_ON_SET, TURN_ON_RAMP], CONF_ON_TURN_ON
-            ),
-            vol.Required(CONF_RAMP): section(
-                vol.Schema(
-                    {
-                        vol.Required(
-                            CONF_RAMP_FROM, default=ramp.get(CONF_RAMP_FROM, DEFAULT_RAMP_FROM)
-                        ): _number(1, 100, 1, "%", slider=True),
-                        vol.Required(
-                            CONF_RAMP_DURATION,
-                            default=ramp.get(CONF_RAMP_DURATION, DEFAULT_RAMP_DURATION),
-                        ): _number(0.5, 120, 0.5, "min"),
-                        vol.Required(
-                            CONF_RAMP_CURVE, default=ramp.get(CONF_RAMP_CURVE, DEFAULT_RAMP_CURVE)
-                        ): _select(list(CURVES), CONF_RAMP_CURVE),
-                        vol.Required(
-                            CONF_RAMP_REPEAT, default=ramp.get(CONF_RAMP_REPEAT, REPEAT_EVERY)
-                        ): _select([REPEAT_EVERY, REPEAT_ONCE], CONF_RAMP_REPEAT),
-                        vol.Required(
-                            CONF_RESUME_MINUTES,
-                            default=ramp.get(CONF_RESUME_MINUTES, DEFAULT_RESUME_MINUTES),
-                        ): _number(0, 120, 0.5, "min"),
-                        vol.Required(
-                            CONF_RESUME_MODE,
-                            default=ramp.get(CONF_RESUME_MODE, RESUME_CONTINUE),
-                        ): _select([RESUME_CONTINUE, RESUME_HOLD], CONF_RESUME_MODE),
-                    }
-                ),
-                {"collapsed": data.get(CONF_ON_TURN_ON, TURN_ON_SET) != TURN_ON_RAMP},
             ),
             vol.Required(CONF_SLOT_CHANGE): section(
                 vol.Schema(
@@ -153,17 +125,47 @@ def _slot_schema(data: dict[str, Any]) -> vol.Schema:
     )
 
 
+def _ramp_schema(ramp: dict[str, Any]) -> vol.Schema:
+    """Second step, only when the slot ramps on turn-on."""
+    return vol.Schema(
+        {
+            vol.Required(CONF_RAMP_FROM, default=ramp.get(CONF_RAMP_FROM, DEFAULT_RAMP_FROM)): (
+                _number(1, 100, 1, "%", slider=True)
+            ),
+            vol.Required(
+                CONF_RAMP_DURATION, default=ramp.get(CONF_RAMP_DURATION, DEFAULT_RAMP_DURATION)
+            ): _number(1, 7200, 1, "s"),
+            vol.Required(CONF_RAMP_CURVE, default=ramp.get(CONF_RAMP_CURVE, DEFAULT_RAMP_CURVE)): (
+                _select(list(CURVES), CONF_RAMP_CURVE)
+            ),
+            vol.Required(CONF_RAMP_REPEAT, default=ramp.get(CONF_RAMP_REPEAT, REPEAT_EVERY)): (
+                _select([REPEAT_EVERY, REPEAT_ONCE], CONF_RAMP_REPEAT)
+            ),
+            vol.Required(CONF_RESUME, default=ramp.get(CONF_RESUME, DEFAULT_RESUME)): _number(
+                0, 7200, 1, "s"
+            ),
+            vol.Required(CONF_RESUME_MODE, default=ramp.get(CONF_RESUME_MODE, RESUME_CONTINUE)): (
+                _select([RESUME_CONTINUE, RESUME_HOLD], CONF_RESUME_MODE)
+            ),
+        }
+    )
+
+
 def _clean(user_input: dict[str, Any]) -> dict[str, Any]:
     data = dict(user_input)
     data[CONF_NAME] = str(data.get(CONF_NAME, "")).strip()
     data[CONF_START] = _normalize_time(data[CONF_START])
     data[CONF_BRIGHTNESS] = int(data[CONF_BRIGHTNESS])
-    ramp = dict(data.get(CONF_RAMP) or {})
-    if CONF_RAMP_FROM in ramp:
-        ramp[CONF_RAMP_FROM] = int(ramp[CONF_RAMP_FROM])
-    data[CONF_RAMP] = ramp
     data[CONF_SLOT_CHANGE] = dict(data.get(CONF_SLOT_CHANGE) or {})
     return data
+
+
+def _clean_ramp(user_input: dict[str, Any]) -> dict[str, Any]:
+    ramp = dict(user_input)
+    for key in (CONF_RAMP_FROM, CONF_RAMP_DURATION, CONF_RESUME):
+        if key in ramp:
+            ramp[key] = int(ramp[key])
+    return ramp
 
 
 def _title(data: dict[str, Any]) -> str:
@@ -175,6 +177,7 @@ class ShellyDimmerProfilesConfigFlow(ConfigFlow, domain=DOMAIN):
     """Create a profile for one Shelly dimmer."""
 
     VERSION = 1
+    MINOR_VERSION = 2
 
     async def async_step_user(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         """Pick the light."""
@@ -217,26 +220,37 @@ class ShellyDimmerProfilesConfigFlow(ConfigFlow, domain=DOMAIN):
 
 
 class TimeSlotSubentryFlow(ConfigSubentryFlow):
-    """Add or edit a time slot."""
+    """Add or edit a time slot: basics, then the ramp options if the slot ramps."""
+
+    _subentry: ConfigSubentry | None = None
+    _data: dict[str, Any]
 
     async def async_step_user(self, user_input: dict[str, Any] | None = None) -> SubentryFlowResult:
         """Add a time slot."""
-        return await self._async_form("user", user_input, None)
+        return await self._async_basics("user", user_input)
 
     async def async_step_reconfigure(
         self, user_input: dict[str, Any] | None = None
     ) -> SubentryFlowResult:
         """Edit a time slot."""
-        return await self._async_form("reconfigure", user_input, self._get_reconfigure_subentry())
+        self._subentry = self._get_reconfigure_subentry()
+        return await self._async_basics("reconfigure", user_input)
 
-    async def _async_form(
-        self,
-        step_id: str,
-        user_input: dict[str, Any] | None,
-        subentry: ConfigSubentry | None,
+    async def async_step_ramp(self, user_input: dict[str, Any] | None = None) -> SubentryFlowResult:
+        """Ramp options (only when "ramp" was chosen)."""
+        if user_input is not None:
+            self._data[CONF_RAMP] = _clean_ramp(user_input)
+            return self._async_finish()
+        return self.async_show_form(
+            step_id="ramp", data_schema=_ramp_schema(self._data.get(CONF_RAMP) or {})
+        )
+
+    async def _async_basics(
+        self, step_id: str, user_input: dict[str, Any] | None
     ) -> SubentryFlowResult:
         errors: dict[str, str] = {}
         entry = self._get_entry()
+        subentry = self._subentry
         if user_input is not None:
             data = _clean(user_input)
             taken = {
@@ -248,11 +262,13 @@ class TimeSlotSubentryFlow(ConfigSubentryFlow):
             if data[CONF_START] in taken:
                 errors[CONF_START] = "duplicate_start"
             else:
-                if subentry is not None:
-                    return self.async_update_and_abort(
-                        entry, subentry, title=_title(data), data=data
-                    )
-                return self.async_create_entry(title=_title(data), data=data)
+                # Keep earlier ramp settings, also when switching to "set" for now.
+                previous = subentry.data.get(CONF_RAMP) if subentry is not None else None
+                data[CONF_RAMP] = dict(previous or {})
+                self._data = data
+                if data[CONF_ON_TURN_ON] == TURN_ON_RAMP:
+                    return await self.async_step_ramp()
+                return self._async_finish()
 
         defaults = dict(subentry.data) if subentry is not None else {}
         if user_input is not None:
@@ -260,3 +276,12 @@ class TimeSlotSubentryFlow(ConfigSubentryFlow):
         return self.async_show_form(
             step_id=step_id, data_schema=_slot_schema(defaults), errors=errors
         )
+
+    @callback
+    def _async_finish(self) -> SubentryFlowResult:
+        data = self._data
+        if self._subentry is not None:
+            return self.async_update_and_abort(
+                self._get_entry(), self._subentry, title=_title(data), data=data
+            )
+        return self.async_create_entry(title=_title(data), data=data)

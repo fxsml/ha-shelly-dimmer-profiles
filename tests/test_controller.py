@@ -13,7 +13,7 @@ from pytest_homeassistant_custom_component.test_util.aiohttp import AiohttpClien
 from .conftest import TZ, setup_profile, slot
 
 GEN1_URL = "http://10.0.0.5:80/light/0"
-FAST_RAMP = {"from_pct": 1, "duration_min": 0.02, "curve": "quadratic", "resume_minutes": 5}
+FAST_RAMP = {"from_pct": 1, "duration_s": 1.2, "curve": "quadratic", "resume_s": 300}
 
 
 def at(hour: int, minute: int = 0, second: int = 0) -> datetime:
@@ -92,7 +92,7 @@ async def test_ramp_runs_to_end(hass, fake_light, clock, aioclient_mock):
 
 async def test_short_pause_resumes_long_pause_restarts(hass, fake_light, clock, aioclient_mock):
     aioclient_mock.get(GEN1_URL, json={"ison": False})
-    ramp = dict(FAST_RAMP, duration_min=0.1)  # 6 s
+    ramp = dict(FAST_RAMP, duration_s=6)  # 6 s
     clock(at(6, 10))
     entry = await setup_profile(hass, [slot("Morning", "06:00:00", 100, "ramp", ramp)])
     controller = entry.runtime_data
@@ -122,9 +122,15 @@ async def test_short_pause_resumes_long_pause_restarts(hass, fake_light, clock, 
     fake_light.by_hand("off")
     await hass.async_block_till_done()
 
-    # ramp done + repeat "every": next turn-on ramps again from the start
-    fake_light.calls.clear()
+    # within the pause time the slot value is stored, not the start value
+    assert stored(aioclient_mock)[-1] == 100
+
+    # ramp done + repeat "every", pause time over: next turn-on ramps again from the start
     clock(at(6, 20))
+    async_fire_time_changed(hass, at(6, 20))
+    await hass.async_block_till_done()
+    assert stored(aioclient_mock)[-1] == 1
+    fake_light.calls.clear()
     fake_light.by_hand("on", 1)
     await hass.async_block_till_done()
     assert fake_light.pcts[0] == 1
@@ -145,9 +151,53 @@ async def test_short_pause_resumes_long_pause_restarts(hass, fake_light, clock, 
     controller._cancel_ramp()
 
 
+async def test_pause_after_finished_ramp(hass, fake_light, clock, aioclient_mock):
+    """Switched off briefly after the ramp finished: no new ramp within the pause time."""
+    aioclient_mock.get(GEN1_URL, json={"ison": False})
+    clock(at(6, 10))
+    entry = await setup_profile(hass, [slot("Morning", "06:00:00", 100, "ramp", FAST_RAMP)])
+    controller = entry.runtime_data
+
+    fake_light.by_hand("on", 1)
+    await hass.async_block_till_done()
+    await wait_ramp(hass, entry)
+    assert controller.ramp_state == "done"
+
+    clock(at(6, 20))
+    fake_light.by_hand("off")
+    await hass.async_block_till_done()
+    assert controller.ramp_state == "done"
+    assert stored(aioclient_mock)[-1] == 100  # wall switch turns on at full brightness
+
+    # back after 1 minute: slot brightness, no ramp
+    clock(at(6, 21))
+    fake_light.calls.clear()
+    fake_light.by_hand("on", 100)
+    await hass.async_block_till_done()
+    assert fake_light.pcts == [100]
+    assert not controller.ramp_running
+
+    clock(at(6, 22))
+    fake_light.by_hand("off")
+    await hass.async_block_till_done()
+    assert stored(aioclient_mock)[-1] == 100
+
+    # pause time over (counted from the last off): start value stored again
+    clock(at(6, 28))
+    async_fire_time_changed(hass, at(6, 28))
+    await hass.async_block_till_done()
+    assert stored(aioclient_mock)[-1] == 1
+    fake_light.calls.clear()
+    fake_light.by_hand("on", 1)
+    await hass.async_block_till_done()
+    assert fake_light.pcts[0] == 1
+    assert controller.ramp_running
+    controller._cancel_ramp()
+
+
 async def test_pause_expiry_stores_start_value(hass, fake_light, clock, aioclient_mock):
     aioclient_mock.get(GEN1_URL, json={"ison": False})
-    ramp = dict(FAST_RAMP, duration_min=0.1)
+    ramp = dict(FAST_RAMP, duration_s=6)
     clock(at(6, 10))
     entry = await setup_profile(hass, [slot("Morning", "06:00:00", 100, "ramp", ramp)])
 
@@ -168,7 +218,7 @@ async def test_pause_expiry_stores_start_value(hass, fake_light, clock, aioclien
 
 async def test_manual_change_stops_ramp(hass, fake_light, clock, aioclient_mock):
     aioclient_mock.get(GEN1_URL, json={"ison": False})
-    ramp = dict(FAST_RAMP, duration_min=0.1)
+    ramp = dict(FAST_RAMP, duration_s=6)
     clock(at(6, 10))
     entry = await setup_profile(hass, [slot("Morning", "06:00:00", 100, "ramp", ramp)])
     controller = entry.runtime_data
@@ -188,7 +238,7 @@ async def test_manual_change_stops_ramp(hass, fake_light, clock, aioclient_mock)
 
 async def test_once_per_slot(hass, fake_light, clock, aioclient_mock):
     aioclient_mock.get(GEN1_URL, json={"ison": False})
-    ramp = dict(FAST_RAMP, repeat="once", resume_minutes=0)
+    ramp = dict(FAST_RAMP, repeat="once", resume_s=0)
     clock(at(6, 10))
     entry = await setup_profile(hass, [slot("Morning", "06:00:00", 80, "ramp", ramp)])
 
@@ -206,8 +256,10 @@ async def test_once_per_slot(hass, fake_light, clock, aioclient_mock):
     assert fake_light.pcts == [80]
 
 
-async def test_slot_change_hard_when_on(hass, fake_light, clock, aioclient_mock):
+async def test_slot_change_hard_when_on(hass, fake_light, clock, aioclient_mock, freezer):
     aioclient_mock.get(GEN1_URL, json={"ison": False})
+    # HA schedules time triggers from the real clock: freeze it too
+    freezer.move_to(at(22, 59))
     clock(at(22, 59))
     await setup_profile(hass, profile())
     fake_light.by_hand("on", 100)
@@ -220,8 +272,10 @@ async def test_slot_change_hard_when_on(hass, fake_light, clock, aioclient_mock)
     assert fake_light.pcts == [1]
 
 
-async def test_slot_change_none_when_on(hass, fake_light, clock, aioclient_mock):
+async def test_slot_change_none_when_on(hass, fake_light, clock, aioclient_mock, freezer):
     aioclient_mock.get(GEN1_URL, json={"ison": False})
+    # HA schedules time triggers from the real clock: freeze it too
+    freezer.move_to(at(22, 59))
     clock(at(22, 59))
     await setup_profile(hass, [slot("Day", "07:00:00", 100), slot("Night", "23:00:00", 1)])
     fake_light.by_hand("on", 100)
@@ -242,8 +296,10 @@ async def test_slot_change_none_when_on(hass, fake_light, clock, aioclient_mock)
     assert fake_light.pcts == [1]
 
 
-async def test_slot_change_soft_when_on(hass, fake_light, clock, aioclient_mock):
+async def test_slot_change_soft_when_on(hass, fake_light, clock, aioclient_mock, freezer):
     aioclient_mock.get(GEN1_URL, json={"ison": False})
+    # HA schedules time triggers from the real clock: freeze it too
+    freezer.move_to(at(22, 59))
     clock(at(22, 59))
     entry = await setup_profile(
         hass,
@@ -259,12 +315,21 @@ async def test_slot_change_soft_when_on(hass, fake_light, clock, aioclient_mock)
     clock(at(23))
     async_fire_time_changed(hass, at(23))
     await hass.async_block_till_done()
-    await wait_ramp(hass, entry)
+    # time is frozen, so advance it by hand until the soft transition is done
+    for _ in range(200):
+        if not entry.runtime_data.ramp_running:
+            break
+        freezer.tick(0.05)
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+    assert not entry.runtime_data.ramp_running
     assert fake_light.pcts == list(range(99, 9, -1))
 
 
-async def test_slot_change_stores_when_off(hass, fake_light, clock, aioclient_mock):
+async def test_slot_change_stores_when_off(hass, fake_light, clock, aioclient_mock, freezer):
     aioclient_mock.get(GEN1_URL, json={"ison": False})
+    # HA schedules time triggers from the real clock: freeze it too
+    freezer.move_to(at(22, 59))
     clock(at(22, 59))
     await setup_profile(hass, profile())
     assert stored(aioclient_mock) == [100]
@@ -310,7 +375,7 @@ async def test_gen3_uses_rpc_and_segments(hass, clock, aioclient_mock):
 
     clock(at(6, 10))
     entry = await setup_profile(
-        hass, [slot("Morning", "06:00:00", 100, "ramp", dict(FAST_RAMP, duration_min=0.01))]
+        hass, [slot("Morning", "06:00:00", 100, "ramp", dict(FAST_RAMP, duration_s=0.6))]
     )
     query = aioclient_mock.mock_calls[0][1].query
     assert (query["id"], query["brightness"]) == ("0", "1")

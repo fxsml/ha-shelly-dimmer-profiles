@@ -42,7 +42,7 @@ class Ramp:
     duration_s: float
     curve: str = "quadratic"
     repeat: str = REPEAT_EVERY
-    resume_minutes: float = 5.0
+    resume_s: float = 300.0
     resume_mode: str = RESUME_CONTINUE
 
     @property
@@ -237,17 +237,23 @@ def decide_turn_on(
     assert ramp is not None
     same = memory.occurrence == occurrence
 
-    if same and memory.state == RAMP_DONE and ramp.repeat == REPEAT_ONCE:
-        return TurnOnDecision(DECISION_SET, slot.brightness)
+    if same and memory.state == RAMP_DONE:
+        if ramp.repeat == REPEAT_ONCE:
+            return TurnOnDecision(DECISION_SET, slot.brightness)
+        # Ramp finished, switched off only briefly: no new ramp within the pause time.
+        if ramp.resume_s > 0 and memory.off_at is not None:
+            until = memory.off_at + timedelta(seconds=ramp.resume_s)
+            if now <= until:
+                return TurnOnDecision(DECISION_SET, slot.brightness, resume=True, valid_until=until)
 
     if (
         same
         and memory.state == RAMP_INTERRUPTED
-        and ramp.resume_minutes > 0
+        and ramp.resume_s > 0
         and memory.off_at is not None
         and memory.last_pct is not None
     ):
-        until = memory.off_at + timedelta(minutes=ramp.resume_minutes)
+        until = memory.off_at + timedelta(seconds=ramp.resume_s)
         if now <= until:
             kind = DECISION_HOLD if ramp.resume_mode == RESUME_HOLD else DECISION_RAMP
             return TurnOnDecision(kind, memory.last_pct, resume=True, valid_until=until)

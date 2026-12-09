@@ -49,7 +49,7 @@ from .const import (
     CONF_RAMP_DURATION,
     CONF_RAMP_FROM,
     CONF_RAMP_REPEAT,
-    CONF_RESUME_MINUTES,
+    CONF_RESUME,
     CONF_RESUME_MODE,
     CONF_SLOT_CHANGE,
     CONF_SOFT_DURATION,
@@ -57,7 +57,7 @@ from .const import (
     DEFAULT_RAMP_CURVE,
     DEFAULT_RAMP_DURATION,
     DEFAULT_RAMP_FROM,
-    DEFAULT_RESUME_MINUTES,
+    DEFAULT_RESUME,
     DEFAULT_SOFT_DURATION,
     DOMAIN,
     STORAGE_VERSION,
@@ -109,10 +109,10 @@ def slot_from_subentry(subentry: ConfigSubentry) -> Slot:
     change = data.get(CONF_SLOT_CHANGE) or {}
     ramp = Ramp(
         from_pct=int(ramp_data.get(CONF_RAMP_FROM, DEFAULT_RAMP_FROM)),
-        duration_s=float(ramp_data.get(CONF_RAMP_DURATION, DEFAULT_RAMP_DURATION)) * 60,
+        duration_s=float(ramp_data.get(CONF_RAMP_DURATION, DEFAULT_RAMP_DURATION)),
         curve=ramp_data.get(CONF_RAMP_CURVE, DEFAULT_RAMP_CURVE),
         repeat=ramp_data.get(CONF_RAMP_REPEAT, REPEAT_EVERY),
-        resume_minutes=float(ramp_data.get(CONF_RESUME_MINUTES, DEFAULT_RESUME_MINUTES)),
+        resume_s=float(ramp_data.get(CONF_RESUME, DEFAULT_RESUME)),
         resume_mode=ramp_data.get(CONF_RESUME_MODE, RESUME_CONTINUE),
     )
     return Slot(
@@ -392,6 +392,9 @@ class ProfileController:
             if self.memory.state in (RAMP_RUNNING, RAMP_HELD):
                 self.memory.state = RAMP_INTERRUPTED
                 self.memory.last_pct = _pct(old) or self.memory.last_pct
+                self.memory.off_at = self.now()
+            elif self.memory.state == RAMP_DONE:
+                # The pause time also applies after a finished ramp.
                 self.memory.off_at = self.now()
             elif self.memory.state == RAMP_MANUAL:
                 self.memory.state = RAMP_IDLE

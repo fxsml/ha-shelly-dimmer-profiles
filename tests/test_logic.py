@@ -28,7 +28,7 @@ from custom_components.shelly_dimmer_profiles.logic import (
 )
 
 TZ = ZoneInfo("Europe/Berlin")
-RAMP = Ramp(from_pct=1, duration_s=300, curve="quadratic", resume_minutes=5)
+RAMP = Ramp(from_pct=1, duration_s=300, curve="quadratic", resume_s=300)
 MORNING = Slot("m", "Morning", time(6), 100, TURN_ON_RAMP, RAMP)
 DAY = Slot("d", "Day", time(7), 100)
 NIGHT = Slot("n", "Night", time(23), 1)
@@ -148,8 +148,17 @@ def test_decide_once_done():
     assert decide_turn_on(MORNING, "occ", memory, at(6, 30)).kind == DECISION_RAMP
 
 
+def test_decide_done_within_pause_sets_slot():
+    memory = RampMemory("occ", RAMP_DONE, 100, at(6, 12))
+    decision = decide_turn_on(MORNING, "occ", memory, at(6, 13))
+    assert (decision.kind, decision.pct, decision.resume) == (DECISION_SET, 100, True)
+    assert decision.valid_until == at(6, 17)
+    # pause time over: ramp again
+    assert decide_turn_on(MORNING, "occ", memory, at(6, 18)).kind == DECISION_RAMP
+
+
 def test_resume_disabled():
-    slot = Slot("m", "M", time(6), 100, TURN_ON_RAMP, Ramp(1, 300, resume_minutes=0))
+    slot = Slot("m", "M", time(6), 100, TURN_ON_RAMP, Ramp(1, 300, resume_s=0))
     memory = RampMemory("occ", RAMP_INTERRUPTED, 40, at(6, 12))
     assert decide_turn_on(slot, "occ", memory, at(6, 12)).pct == 1
 

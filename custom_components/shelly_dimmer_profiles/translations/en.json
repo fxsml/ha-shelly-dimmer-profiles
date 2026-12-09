@@ -35,26 +35,9 @@
           },
           "data_description": {
             "brightness": "Brightness of this time slot (and end value of the ramp).",
-            "on_turn_on": "Turn on directly at the brightness, or start a ramp."
+            "on_turn_on": "Turn on directly at the brightness, or start a ramp (options on the next page)."
           },
           "sections": {
-            "ramp": {
-              "name": "Ramp",
-              "data": {
-                "from_pct": "Start brightness",
-                "duration_min": "Duration",
-                "curve": "Curve",
-                "repeat": "Repeat",
-                "resume_minutes": "Pause time",
-                "resume_mode": "After a short pause"
-              },
-              "data_description": {
-                "curve": "Quadratic and cubic start slower, which looks more even.",
-                "repeat": "Ramp again on every turn-on, or only once per time slot.",
-                "resume_minutes": "Turned on again within this time, the ramp is not restarted. 0 = always restart.",
-                "resume_mode": "Continue the ramp from the last brightness, or stay at the last brightness."
-              }
-            },
             "slot_change": {
               "name": "Start of this time slot while the light is on",
               "data": {
@@ -78,26 +61,9 @@
           },
           "data_description": {
             "brightness": "Brightness of this time slot (and end value of the ramp).",
-            "on_turn_on": "Turn on directly at the brightness, or start a ramp."
+            "on_turn_on": "Turn on directly at the brightness, or start a ramp (options on the next page)."
           },
           "sections": {
-            "ramp": {
-              "name": "Ramp",
-              "data": {
-                "from_pct": "Start brightness",
-                "duration_min": "Duration",
-                "curve": "Curve",
-                "repeat": "Repeat",
-                "resume_minutes": "Pause time",
-                "resume_mode": "After a short pause"
-              },
-              "data_description": {
-                "curve": "Quadratic and cubic start slower, which looks more even.",
-                "repeat": "Ramp again on every turn-on, or only once per time slot.",
-                "resume_minutes": "Turned on again within this time, the ramp is not restarted. 0 = always restart.",
-                "resume_mode": "Continue the ramp from the last brightness, or stay at the last brightness."
-              }
-            },
             "slot_change": {
               "name": "Start of this time slot while the light is on",
               "data": {
@@ -108,6 +74,24 @@
                 "mode": "None: applies from the next turn-on. Hard: change immediately. Soft: fade to the new brightness."
               }
             }
+          }
+        },
+        "ramp": {
+          "title": "Ramp",
+          "description": "How the light ramps up when it is turned on in this time slot.",
+          "data": {
+            "from_pct": "Start brightness",
+            "duration_s": "Duration",
+            "curve": "Curve",
+            "repeat": "Repeat",
+            "resume_mode": "After a short pause",
+            "resume_s": "Pause time"
+          },
+          "data_description": {
+            "curve": "Quadratic and cubic start slower, which looks more even.",
+            "repeat": "Ramp again on every turn-on, or only once per time slot.",
+            "resume_mode": "Continue the ramp from the last brightness, or stay at the last brightness.",
+            "resume_s": "Turned on again within this time, the ramp does not start over: an interrupted ramp continues, after a finished ramp the light turns on at the slot brightness. 0 = always start over."
           }
         }
       },
